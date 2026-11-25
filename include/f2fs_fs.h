@@ -388,6 +388,10 @@ struct f2fs_configuration {
 	char *target_out_dir;
 	char *fs_config_file;
 	time_t fixed_time;
+
+	/* the root directory's owner (mkfs -R) */
+	u_int32_t root_uid;
+	u_int32_t root_gid;
 #ifdef HAVE_LIBSELINUX
 	struct selinux_opt seopt_file[8];
 	int nr_opt;

@@ -13,6 +13,7 @@
  */
 #define _GNU_SOURCE
 #include "fsck.h"
+#include "xattr.h"
 #include <libgen.h>
 #include <dirent.h>
 #ifdef HAVE_MNTENT_H
@@ -56,6 +57,17 @@ static void f2fs_make_directory(struct f2fs_sb_info *sbi,
 	}
 }
 
+/*
+ * A file's path on the device: its path in the image ("/bin/sh", "" for the root) after the
+ * mount point, without a second slash under "/" (system as root).
+ */
+static int device_path(char **out, const char *path)
+{
+	if (!path[0])
+		return asprintf(out, "%s", c.mount_point);
+	return asprintf(out, "%s%s", strcmp(c.mount_point, "/") ? c.mount_point : "", path);
+}
+
 #ifdef HAVE_LIBSELINUX
 static int set_selinux_xattr(struct f2fs_sb_info *sbi, const char *path,
 							nid_t ino, int mode)
@@ -66,7 +78,7 @@ static int set_selinux_xattr(struct f2fs_sb_info *sbi, const char *path,
 	if (!sehnd)
 		return 0;
 
-	if (asprintf(&mnt_path, "%s%s", c.mount_point, path) <= 0) {
+	if (device_path(&mnt_path, path) <= 0) {
 		ERR_MSG("cannot allocate security path for %s%s\n",
 						c.mount_point, path);
 		return -ENOMEM;
@@ -92,13 +104,30 @@ static int set_selinux_xattr(struct f2fs_sb_info *sbi, const char *path,
 #define set_selinux_xattr(...)	0
 #endif
 
+/* fs_config's capabilities as e2fsdroid writes them: revision 2, effective, none inheritable */
+static int set_capabilities_xattr(struct f2fs_sb_info *sbi, nid_t ino,
+							uint64_t capabilities)
+{
+	__le32 cap[5];
+
+	if (!capabilities)
+		return 0;
+	cap[0] = cpu_to_le32(0x02000000 | 0x000001);	/* VFS_CAP_REVISION_2, VFS_CAP_FLAGS_EFFECTIVE */
+	cap[1] = cpu_to_le32((uint32_t)capabilities);
+	cap[2] = 0;
+	cap[3] = cpu_to_le32((uint32_t)(capabilities >> 32));
+	cap[4] = 0;
+	return f2fs_setxattr(sbi, ino, F2FS_XATTR_INDEX_SECURITY, "capability",
+						cap, sizeof(cap), XATTR_CREATE);
+}
+
 static int set_perms_and_caps(struct dentry *de)
 {
 	uint64_t capabilities = 0;
 	unsigned int uid = 0, gid = 0, imode = 0;
 	char *mnt_path = NULL;
 
-	if (asprintf(&mnt_path, "%s%s", c.mount_point, de->path) <= 0) {
+	if (device_path(&mnt_path, de->path) <= 0) {
 		ERR_MSG("cannot allocate mount path for %s%s\n",
 				c.mount_point, de->path);
 		return -ENOMEM;
@@ -241,6 +270,10 @@ static int build_directory(struct f2fs_sb_info *sbi, const char *full_path,
 					dentries[i].ino, dentries[i].mode);
 		if (ret)
 			return ret;
+		ret = set_capabilities_xattr(sbi, dentries[i].ino,
+					dentries[i].capabilities);
+		if (ret)
+			return ret;
 
 		free(dentries[i].path);
 		free(dentries[i].full_path);
@@ -310,8 +343,7 @@ int f2fs_sload(struct f2fs_sb_info *sbi)
 		return ret;
 	}
 
-	ret = set_selinux_xattr(sbi, c.mount_point,
-					F2FS_ROOT_INO(sbi), S_IFDIR);
+	ret = set_selinux_xattr(sbi, "", F2FS_ROOT_INO(sbi), S_IFDIR);
 	if (ret) {
 		ERR_MSG("Failed to set selinux for root: %d\n", ret);
 		return ret;

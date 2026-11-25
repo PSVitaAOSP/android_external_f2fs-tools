@@ -52,6 +52,7 @@ static void mkfs_usage()
 	MSG(0, "  -m support zoned block device [default:0]\n");
 	MSG(0, "  -o overprovision ratio [default:5]\n");
 	MSG(0, "  -O [feature list] e.g. \"encrypt\"\n");
+	MSG(0, "  -R root_owner [default: the caller's uid:gid]\n");
 	MSG(0, "  -q quiet mode\n");
 	MSG(0, "  -s # of segments per section [default:1]\n");
 	MSG(0, "  -S sparse mode\n");
@@ -111,11 +112,15 @@ static void parse_feature(const char *features)
 
 static void f2fs_parse_options(int argc, char *argv[])
 {
-	static const char *option_string = "qa:c:d:e:E:il:mo:O:s:S:z:t:fw:";
+	static const char *option_string = "qa:c:d:e:E:il:mo:O:R:s:S:z:t:fw:";
 	int32_t option=0;
 
 	while ((option = getopt(argc,argv,option_string)) != EOF) {
 		switch (option) {
+		case 'R':
+			if (sscanf(optarg, "%u:%u", &c.root_uid, &c.root_gid) != 2)
+				mkfs_usage();
+			break;
 		case 'q':
 			c.dbg_lv = -1;
 			break;
